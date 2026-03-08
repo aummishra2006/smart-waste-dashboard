@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Smart Waste Analyser · Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+/* ─── Reset & Variables ─────────────────────── */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:       #090c10;
+  --surface:  #0f1420;
+  --surface2: #161c2a;
+  --border:   rgba(255,255,255,.07);
+  --accent:   #00d4ff;
+  --accent2:  #7c3aed;
+  --green:    #4ade80;
+  --red:      #f43f5e;
+  --yellow:   #f7c948;
+  --text:     #e2e8f0;
+  --muted:    #64748b;
+  --font-h:   'Syne', sans-serif;
+  --font-m:   'DM Mono', monospace;
+  --r:        12px;
+  --shadow:   0 8px 32px rgba(0,0,0,.45);
+}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font-family:var(--font-m);min-height:100vh;overflow-x:hidden}
+
+/* ─── Grid noise overlay ─────────────────────── */
+body::before{
+  content:'';position:fixed;inset:0;z-index:0;pointer-events:none;
+  background-image:
+    linear-gradient(rgba(0,212,255,.015) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(0,212,255,.015) 1px,transparent 1px);
+  background-size:32px 32px;
+}
+
+/* ─── Layout ─────────────────────────────────── */
+.wrapper{position:relative;z-index:1;display:grid;grid-template-rows:auto 1fr;min-height:100vh}
+
+/* ─── Top Bar ────────────────────────────────── */
+header{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:0 2rem;height:64px;
+  background:linear-gradient(90deg,rgba(0,212,255,.06),transparent);
+  border-bottom:1px solid var(--border);
+  backdrop-filter:blur(12px);
+  position:sticky;top:0;z-index:100;
+}
+.logo{font-family:var(--font-h);font-size:1.25rem;font-weight:800;letter-spacing:-.02em;
+  display:flex;align-items:center;gap:.6rem}
+.logo span{color:var(--accent)}
+.logo-icon{font-size:1.5rem}
+.status-bar{display:flex;align-items:center;gap:1.5rem;font-size:.72rem;color:var(--muted)}
+.pill{display:flex;align-items:center;gap:.35rem;padding:.25rem .7rem;
+  border-radius:999px;border:1px solid var(--border);background:var(--surface)}
+.dot{width:7px;height:7px;border-radius:50%;animation:pulse 2s infinite}
+.dot.online{background:var(--green);box-shadow:0 0 8px var(--green)}
+.dot.offline{background:var(--red)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+/* ─── Alert Banner ───────────────────────────── */
+#alert-banner{
+  display:none;align-items:center;justify-content:center;gap:.8rem;
+  padding:.6rem;background:linear-gradient(90deg,rgba(244,63,94,.15),rgba(244,63,94,.08));
+  border-bottom:1px solid rgba(244,63,94,.3);font-size:.8rem;color:var(--red);
+  font-weight:500;animation:flashBg 1.5s infinite alternate;
+}
+#alert-banner.show{display:flex}
+@keyframes flashBg{from{background:rgba(244,63,94,.08)}to{background:rgba(244,63,94,.2)}}
+
+/* ─── Main Grid ──────────────────────────────── */
+main{
+  display:grid;
+  grid-template-columns:300px 1fr 280px;
+  grid-template-rows:auto auto 1fr;
+  gap:1rem;padding:1rem 1.25rem 1.5rem;
+  align-items:start;
+}
+
+/* ─── Cards ──────────────────────────────────── */
+.card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--r);padding:1.2rem;
+  box-shadow:var(--shadow);position:relative;overflow:hidden;
+}
+.card::before{
+  content:'';position:absolute;inset:0;
+  background:linear-gradient(135deg,rgba(255,255,255,.025),transparent 60%);
+  pointer-events:none;border-radius:inherit;
+}
+.card-title{
+  font-family:var(--font-h);font-size:.7rem;font-weight:700;
+  letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+  margin-bottom:1rem;
+}
+
+/* ─── Camera Feed ────────────────────────────── */
+.camera-card{grid-column:1;grid-row:1/3}
+.cam-wrapper{
+  position:relative;border-radius:8px;overflow:hidden;
+  background:#000;aspect-ratio:4/3;
+}
+#cam-feed{width:100%;height:100%;object-fit:cover;display:block}
+.cam-overlay{
+  position:absolute;inset:0;pointer-events:none;
+  border:2px solid rgba(0,212,255,.25);border-radius:8px;
+}
+.cam-corner{
+  position:absolute;width:16px;height:16px;border-color:var(--accent);border-style:solid;
+}
+.cam-corner.tl{top:6px;left:6px;border-width:2px 0 0 2px}
+.cam-corner.tr{top:6px;right:6px;border-width:2px 2px 0 0}
+.cam-corner.bl{bottom:6px;left:6px;border-width:0 0 2px 2px}
+.cam-corner.br{bottom:6px;right:6px;border-width:0 2px 2px 0}
+.scan-line{
+  position:absolute;left:0;right:0;height:2px;
+  background:linear-gradient(90deg,transparent,var(--accent),transparent);
+  animation:scan 3s linear infinite;top:0;opacity:.7;
+}
+@keyframes scan{0%{top:0%}100%{top:100%}}
+.cam-badge{
+  position:absolute;top:10px;right:10px;font-size:.65rem;
+  padding:.2rem .55rem;border-radius:999px;
+  background:rgba(0,0,0,.7);border:1px solid var(--border);
+}
+
+.capture-btn{
+  width:100%;margin-top:.9rem;padding:.7rem;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));
+  border:none;border-radius:8px;color:#fff;font-family:var(--font-h);
+  font-size:.85rem;font-weight:700;letter-spacing:.04em;cursor:pointer;
+  transition:opacity .2s,transform .1s;
+}
+.capture-btn:hover{opacity:.88}
+.capture-btn:active{transform:scale(.97)}
+
+/* ─── Detection Result ───────────────────────── */
+.detection-card{grid-column:2;grid-row:1}
+.detection-inner{
+  display:flex;align-items:center;gap:1.5rem;
+  min-height:90px;
+}
+.det-icon{font-size:3.5rem;line-height:1;flex-shrink:0}
+.det-info{flex:1}
+.det-label{font-family:var(--font-h);font-size:1.6rem;font-weight:800;
+  line-height:1;margin-bottom:.3rem}
+.det-sub{font-size:.72rem;color:var(--muted);display:flex;gap:1rem}
+.badge{
+  display:inline-flex;align-items:center;padding:.2rem .55rem;
+  border-radius:6px;font-size:.68rem;font-weight:600;
+}
+.badge.recycle{background:rgba(74,222,128,.15);color:var(--green);border:1px solid rgba(74,222,128,.3)}
+.badge.general{background:rgba(148,163,184,.15);color:var(--muted);border:1px solid rgba(148,163,184,.2)}
+.conf-bar-wrap{margin-top:.9rem}
+.conf-label{display:flex;justify-content:space-between;font-size:.68rem;color:var(--muted);margin-bottom:.35rem}
+.conf-bar{height:5px;background:var(--surface2);border-radius:99px;overflow:hidden}
+.conf-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--accent2));
+  transition:width .5s ease}
+
+/* ─── Stat Cards ─────────────────────────────── */
+.stats-row{grid-column:2;grid-row:2;display:grid;grid-template-columns:repeat(3,1fr);gap:.75rem}
+.stat-card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--r);padding:1rem 1.1rem;
+  box-shadow:var(--shadow);
+}
+.stat-val{font-family:var(--font-h);font-size:1.9rem;font-weight:800;
+  line-height:1;margin-bottom:.2rem}
+.stat-lbl{font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:.1em}
+.stat-trend{font-size:.7rem;margin-top:.35rem}
+.trend-up{color:var(--green)} .trend-down{color:var(--red)}
+
+/* ─── Bin Level ──────────────────────────────── */
+.bin-card{grid-column:3;grid-row:1/4}
+.bin-visual{
+  display:flex;flex-direction:column;align-items:center;gap:1rem;
+  padding:.5rem 0;
+}
+.bin-container{
+  position:relative;width:110px;height:160px;
+  border:2.5px solid rgba(255,255,255,.15);border-radius:0 0 12px 12px;
+  border-top:none;overflow:hidden;background:rgba(0,0,0,.3);
+}
+.bin-fill-bar{
+  position:absolute;bottom:0;left:0;right:0;
+  background:linear-gradient(0deg,var(--accent2),var(--accent));
+  transition:height 1s ease;border-radius:0 0 10px 10px;opacity:.8;
+}
+.bin-fill-bar.warn{background:linear-gradient(0deg,#f97316,var(--yellow))}
+.bin-fill-bar.danger{background:linear-gradient(0deg,var(--red),#f97316)}
+.bin-pct{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  font-family:var(--font-h);font-size:1.4rem;font-weight:800;z-index:2;
+}
+.bin-marks{
+  position:absolute;right:-1px;top:0;bottom:0;display:flex;flex-direction:column;
+  justify-content:space-between;padding:6px 0;
+}
+.bin-mark{font-size:.5rem;color:var(--muted);padding-right:5px;
+  border-right:1px solid var(--border)}
+.bin-lid{
+  width:130px;height:10px;background:rgba(255,255,255,.12);
+  border-radius:3px;border:1px solid rgba(255,255,255,.15);
+}
+.bin-base{width:130px;height:8px;background:rgba(255,255,255,.08);border-radius:3px}
+.bin-lbl{font-size:.7rem;color:var(--muted);text-align:center}
+.bin-reset-btn{
+  width:100%;padding:.55rem;background:transparent;
+  border:1px solid var(--border);border-radius:8px;color:var(--muted);
+  font-family:var(--font-m);font-size:.72rem;cursor:pointer;
+  transition:border-color .2s,color .2s;margin-top:.5rem;
+}
+.bin-reset-btn:hover{border-color:var(--accent);color:var(--accent)}
+
+/* ─── Donut Chart + Timeline ─────────────────── */
+.chart-row{grid-column:1/3;display:grid;grid-template-columns:1fr 2fr;gap:.75rem}
+.donut-wrap{position:relative;width:180px;height:180px;margin:0 auto}
+.donut-center{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+  text-align:center;
+}
+.donut-center .big{font-family:var(--font-h);font-size:1.6rem;font-weight:800}
+.donut-center .tiny{font-size:.6rem;color:var(--muted)}
+
+/* ─── Legend ─────────────────────────────────── */
+.legend{display:flex;flex-direction:column;gap:.45rem;margin-top:1rem}
+.legend-item{display:flex;align-items:center;gap:.5rem;font-size:.72rem}
+.legend-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0}
+.legend-name{flex:1;color:var(--muted)}
+.legend-count{font-weight:500}
+
+/* ─── Recent Feed ────────────────────────────── */
+.feed-card{grid-column:3;grid-row:4}
+.feed-list{display:flex;flex-direction:column;gap:.5rem;max-height:280px;overflow-y:auto}
+.feed-list::-webkit-scrollbar{width:3px}
+.feed-list::-webkit-scrollbar-thumb{background:var(--surface2)}
+.feed-item{
+  display:flex;align-items:center;gap:.7rem;
+  padding:.55rem .8rem;border-radius:8px;background:var(--surface2);
+  border:1px solid var(--border);transition:border-color .3s;
+  animation:slideIn .3s ease;
+}
+@keyframes slideIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.feed-item:hover{border-color:rgba(255,255,255,.14)}
+.feed-icon{font-size:1.1rem;flex-shrink:0}
+.feed-info{flex:1;min-width:0}
+.feed-name{font-size:.75rem;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.feed-time{font-size:.62rem;color:var(--muted)}
+.feed-conf{font-size:.68rem;padding:.15rem .4rem;border-radius:4px;flex-shrink:0}
+
+/* ─── Settings Panel ─────────────────────────── */
+.settings-card{grid-column:1/4}
+.settings-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:.75rem}
+.setting-group label{
+  display:block;font-size:.68rem;color:var(--muted);
+  text-transform:uppercase;letter-spacing:.08em;margin-bottom:.4rem;
+}
+.setting-group input{
+  width:100%;padding:.5rem .75rem;background:var(--surface2);
+  border:1px solid var(--border);border-radius:8px;color:var(--text);
+  font-family:var(--font-m);font-size:.8rem;outline:none;
+  transition:border-color .2s;
+}
+.setting-group input:focus{border-color:var(--accent)}
+.save-btn{
+  align-self:flex-end;padding:.55rem 1.2rem;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));
+  border:none;border-radius:8px;color:#fff;font-family:var(--font-h);
+  font-size:.8rem;font-weight:700;cursor:pointer;transition:opacity .2s;
+}
+.save-btn:hover{opacity:.85}
+
+/* ─── Toast ──────────────────────────────────── */
+#toast{
+  position:fixed;bottom:1.5rem;right:1.5rem;z-index:999;
+  padding:.65rem 1.2rem;border-radius:10px;font-size:.78rem;
+  background:var(--surface2);border:1px solid var(--border);
+  box-shadow:var(--shadow);opacity:0;transform:translateY(12px);
+  transition:all .3s;pointer-events:none;
+}
+#toast.show{opacity:1;transform:none}
+
+/* ─── Responsive ─────────────────────────────── */
+@media(max-width:1100px){
+  main{grid-template-columns:1fr 1fr;grid-template-rows:auto}
+  .bin-card{grid-column:2;grid-row:3}
+  .chart-row{grid-column:1/3}
+  .settings-card{grid-column:1/3}
+  .feed-card{grid-column:1/3}
+}
+@media(max-width:700px){
+  main{grid-template-columns:1fr;padding:.75rem}
+  .camera-card,.bin-card,.detection-card,.stats-row,
+  .chart-row,.settings-card,.feed-card{grid-column:1!important;grid-row:auto!important}
+  .stats-row{grid-template-columns:1fr 1fr}
+  .chart-row{grid-template-columns:1fr}
+  .settings-grid{grid-template-columns:1fr 1fr}
+  header{padding:0 1rem}
+}
+</style>
+</head>
+<body>
+<div class="wrapper">
+
+<!-- ── Header ─────────────────────────────────── -->
+<header>
+  <div class="logo">
+    <span class="logo-icon">🗑️</span>
+    Smart<span>Waste</span>
+  </div>
+  <div class="status-bar">
+    <div class="pill">
+      <div class="dot offline" id="cam-dot"></div>
+      <span id="cam-status-txt">Camera Offline</span>
+    </div>
+    <div class="pill">🕐 <span id="clock">--:--:--</span></div>
+    <div class="pill">📍 Bin #1</div>
+  </div>
+</header>
+
+<!-- ── Alert Banner ────────────────────────────── -->
+<div id="alert-banner">
+  ⚠️ &nbsp; <strong>BIN ALMOST FULL</strong> — Please empty the bin soon
+</div>
+
+<!-- ── Main Grid ───────────────────────────────── -->
+<main>
+
+  <!-- Camera -->
+  <div class="card camera-card">
+    <div class="card-title">📷 ESP32-CAM Live Feed</div>
+    <div class="cam-wrapper">
+      <img id="cam-feed" src="/video_feed" alt="ESP32-CAM feed" onerror="camError(this)"/>
+      <div class="cam-overlay">
+        <div class="cam-corner tl"></div>
+        <div class="cam-corner tr"></div>
+        <div class="cam-corner bl"></div>
+        <div class="cam-corner br"></div>
+        <div class="scan-line"></div>
+      </div>
+      <div class="cam-badge" id="cam-badge">● OFFLINE</div>
+    </div>
+    <button class="capture-btn" onclick="triggerCapture()">⚡ Analyse Waste</button>
+  </div>
+
+  <!-- Detection Result -->
+  <div class="card detection-card">
+    <div class="card-title">🔍 Last Detection</div>
+    <div class="detection-inner">
+      <div class="det-icon" id="det-icon">🗑️</div>
+      <div class="det-info">
+        <div class="det-label" id="det-label">Awaiting scan…</div>
+        <div class="det-sub">
+          <span id="det-badge" class="badge general">—</span>
+          <span id="det-time" style="color:var(--muted);font-size:.7rem">—</span>
+        </div>
+        <div class="conf-bar-wrap">
+          <div class="conf-label">
+            <span>Confidence</span>
+            <span id="conf-pct">—</span>
+          </div>
+          <div class="conf-bar"><div class="conf-fill" id="conf-fill" style="width:0%"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stat Cards -->
+  <div class="stats-row">
+    <div class="stat-card">
+      <div class="stat-val" id="stat-total">0</div>
+      <div class="stat-lbl">Items Today</div>
+      <div class="stat-trend trend-up" id="stat-trend">↑ Session active</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-val" style="color:var(--green)" id="stat-recyc">0%</div>
+      <div class="stat-lbl">Recyclable</div>
+      <div class="stat-trend" id="stat-recyc-lbl" style="color:var(--muted)">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-val" style="color:var(--yellow)" id="stat-fill">0%</div>
+      <div class="stat-lbl">Bin Capacity</div>
+      <div class="stat-trend" id="stat-fill-lbl" style="color:var(--muted)">Normal</div>
+    </div>
+  </div>
+
+  <!-- Bin Level -->
+  <div class="card bin-card">
+    <div class="card-title">🗂️ Bin Level</div>
+    <div class="bin-visual">
+      <div class="bin-lid"></div>
+      <div class="bin-container">
+        <div class="bin-fill-bar" id="bin-fill-bar" style="height:42%"></div>
+        <div class="bin-pct" id="bin-pct">42%</div>
+        <div class="bin-marks">
+          <span class="bin-mark">100</span>
+          <span class="bin-mark">75</span>
+          <span class="bin-mark">50</span>
+          <span class="bin-mark">25</span>
+          <span class="bin-mark">0</span>
+        </div>
+      </div>
+      <div class="bin-base"></div>
+      <div class="bin-lbl">Capacity: {{ config.bin_capacity_kg }}kg</div>
+    </div>
+    <button class="bin-reset-btn" onclick="resetBin()">🔄 Mark as Emptied</button>
+    <!-- Category breakdown -->
+    <div class="legend" id="bin-legend"></div>
+  </div>
+
+  <!-- Charts -->
+  <div class="chart-row" style="grid-column:1/3;grid-row:3">
+
+    <div class="card">
+      <div class="card-title">📊 Category Split</div>
+      <div class="donut-wrap">
+        <canvas id="donut-chart"></canvas>
+        <div class="donut-center">
+          <div class="big" id="donut-center-val">0</div>
+          <div class="tiny">items</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">📈 24-Hour Timeline</div>
+      <canvas id="timeline-chart" height="130"></canvas>
+    </div>
+
+  </div>
+
+  <!-- Recent Feed -->
+  <div class="card feed-card" style="grid-column:3;grid-row:3">
+    <div class="card-title">🔔 Detection Feed</div>
+    <div class="feed-list" id="feed-list">
+      <div style="color:var(--muted);font-size:.72rem;padding:.5rem">No detections yet…</div>
+    </div>
+  </div>
+
+  <!-- Settings -->
+  <div class="card settings-card" style="grid-column:1/4;grid-row:4">
+    <div class="card-title">⚙️ Configuration</div>
+    <div class="settings-grid">
+      <div class="setting-group">
+        <label>ESP32-CAM IP</label>
+        <input type="text" id="cfg-ip" value="{{ config.esp32_ip }}" placeholder="192.168.1.100"/>
+      </div>
+      <div class="setting-group">
+        <label>Alert Threshold (%)</label>
+        <input type="number" id="cfg-alert" value="{{ config.alert_threshold_pct }}" min="10" max="100"/>
+      </div>
+      <div class="setting-group">
+        <label>Auto-Refresh (sec)</label>
+        <input type="number" id="cfg-refresh" value="{{ config.auto_refresh_sec }}" min="1" max="60"/>
+      </div>
+      <div class="setting-group" style="display:flex;align-items:flex-end">
+        <button class="save-btn" onclick="saveConfig()">💾 Save Settings</button>
+      </div>
+    </div>
+  </div>
+
+</main>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+/* ─── Socket.IO ─────────────────────────────── */
+const socket = io();
+
+socket.on('connect',    ()=> updateCamStatus('online'));
+socket.on('disconnect', ()=> updateCamStatus('offline'));
+
+socket.on('new_detection', data => {
+  updateDetection(data);
+  addFeedItem(data);
+});
+
+socket.on('state_update', data => {
+  updateStats(data);
+  updateBin(data.bin_fill_pct, data.daily_counts);
+  updateDonut(data.daily_counts);
+  if(data.recent_detections && !data.recent_detections.length === 0){
+    renderFeed(data.recent_detections);
+  }
+  document.getElementById('alert-banner').classList.toggle('show', data.alert);
+});
+
+socket.on('hourly_data', data => updateTimeline(data));
+
+/* ─── Camera ─────────────────────────────────── */
+function camError(img){ img.src='/static/placeholder.jpg'; updateCamStatus('offline'); }
+function updateCamStatus(s){
+  const dot = document.getElementById('cam-dot');
+  const txt = document.getElementById('cam-status-txt');
+  const badge = document.getElementById('cam-badge');
+  dot.className = `dot ${s}`;
+  txt.textContent = s==='online' ? 'Camera Online' : 'Camera Offline';
+  badge.textContent = s==='online' ? '● LIVE' : '● OFFLINE';
+  badge.style.color = s==='online' ? '#4ade80' : '#f43f5e';
+}
+
+/* ─── Capture ────────────────────────────────── */
+function triggerCapture(){
+  socket.emit('request_capture');
+  toast('📸 Analysing frame…');
+}
+
+/* ─── Detection Update ───────────────────────── */
+function updateDetection(d){
+  document.getElementById('det-icon').textContent = d.icon || '🗑️';
+  document.getElementById('det-label').textContent = d.label;
+  document.getElementById('det-label').style.color = d.color;
+  document.getElementById('det-time').textContent = d.time;
+  const badge = document.getElementById('det-badge');
+  badge.textContent = d.recyclable ? '♻️ Recyclable' : '🗑️ General Waste';
+  badge.className = `badge ${d.recyclable ? 'recycle' : 'general'}`;
+  const pct = Math.round(d.confidence * 100);
+  document.getElementById('conf-pct').textContent = pct + '%';
+  document.getElementById('conf-fill').style.width = pct + '%';
+}
+
+/* ─── Stats ──────────────────────────────────── */
+const RECYCLABLE = ['plastic','paper','glass','metal','electronic'];
+function updateStats(d){
+  document.getElementById('stat-total').textContent = d.total_items;
+  document.getElementById('stat-fill').textContent = d.bin_fill_pct + '%';
+  const fillLbl = document.getElementById('stat-fill-lbl');
+  fillLbl.textContent = d.bin_fill_pct >= 80 ? '🔴 Critical' : d.bin_fill_pct >= 50 ? '🟡 Moderate' : '🟢 Normal';
+
+  const counts = d.daily_counts || {};
+  const total = Object.values(counts).reduce((a,b)=>a+b,0);
+  let recyclableCount = 0;
+  RECYCLABLE.forEach(k=>{ recyclableCount += counts[k]||0; });
+  const pct = total ? Math.round(recyclableCount/total*100) : 0;
+  document.getElementById('stat-recyc').textContent = pct + '%';
+  document.getElementById('stat-recyc-lbl').textContent = `${recyclableCount} of ${total} items`;
+  document.getElementById('donut-center-val').textContent = total;
+}
+
+/* ─── Bin Visualisation ──────────────────────── */
+function updateBin(pct, counts){
+  const bar = document.getElementById('bin-fill-bar');
+  bar.style.height = pct + '%';
+  bar.className = `bin-fill-bar${pct>=80?' danger':pct>=50?' warn':''}`;
+  document.getElementById('bin-pct').textContent = Math.round(pct) + '%';
+  document.getElementById('stat-fill').textContent = Math.round(pct) + '%';
+
+  // legend
+  const legend = document.getElementById('bin-legend');
+  const CATS = {{ categories | tojson }};
+  legend.innerHTML = Object.entries(counts||{})
+    .sort((a,b)=>b[1]-a[1]).slice(0,5)
+    .map(([k,v])=>`
+      <div class="legend-item">
+        <div class="legend-dot" style="background:${CATS[k]?.color||'#888'}"></div>
+        <span class="legend-name">${CATS[k]?.label||k}</span>
+        <span class="legend-count">${v}</span>
+      </div>`).join('');
+}
+
+/* ─── Donut Chart ────────────────────────────── */
+const CATS = {{ categories | tojson }};
+let donutChart;
+function updateDonut(counts){
+  const labels=[], data=[], colors=[];
+  Object.entries(CATS).forEach(([k,v])=>{
+    if((counts[k]||0)>0){
+      labels.push(v.label); data.push(counts[k]); colors.push(v.color);
+    }
+  });
+  if(!donutChart){
+    donutChart = new Chart(document.getElementById('donut-chart'),{
+      type:'doughnut',
+      data:{labels,datasets:[{data,backgroundColor:colors,borderWidth:0,hoverOffset:6}]},
+      options:{
+        cutout:'72%',animation:{animateRotate:true},
+        plugins:{legend:{display:false},tooltip:{
+          callbacks:{label:ctx=>`${ctx.label}: ${ctx.parsed}`}
+        }}
+      }
+    });
+  } else {
+    donutChart.data.labels=labels;
+    donutChart.data.datasets[0].data=data;
+    donutChart.data.datasets[0].backgroundColor=colors;
+    donutChart.update('none');
+  }
+}
+
+/* ─── Timeline Chart ─────────────────────────── */
+let timelineChart;
+function updateTimeline(hourlyData){
+  const labels = hourlyData.map(h=>h.hour);
+  const plasticD = hourlyData.map(h=>h.plastic||0);
+  const paperD   = hourlyData.map(h=>h.paper||0);
+  const organicD = hourlyData.map(h=>h.organic||0);
+  const otherD   = hourlyData.map(h=>(h.metal||0)+(h.glass||0)+(h.other||0));
+
+  const ds = (label, color, data) => ({
+    label, data,
+    borderColor: color, backgroundColor: color+'22',
+    borderWidth: 2, pointRadius: 2, fill: true, tension: .4,
+  });
+
+  if(!timelineChart){
+    timelineChart = new Chart(document.getElementById('timeline-chart'),{
+      type:'line',
+      data:{labels, datasets:[
+        ds('Plastic', '#00d4ff', plasticD),
+        ds('Paper',   '#f7c948', paperD),
+        ds('Organic', '#fb923c', organicD),
+        ds('Other',   '#94a3b8', otherD),
+      ]},
+      options:{
+        responsive:true,maintainAspectRatio:true,
+        scales:{
+          x:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#64748b',font:{size:9}}},
+          y:{grid:{color:'rgba(255,255,255,.04)'},ticks:{color:'#64748b',font:{size:9}}}
+        },
+        plugins:{legend:{labels:{color:'#94a3b8',font:{size:10},boxWidth:12}}}
+      }
+    });
+  } else {
+    timelineChart.data.labels = labels;
+    timelineChart.data.datasets[0].data = plasticD;
+    timelineChart.data.datasets[1].data = paperD;
+    timelineChart.data.datasets[2].data = organicD;
+    timelineChart.data.datasets[3].data = otherD;
+    timelineChart.update('none');
+  }
+}
+
+/* ─── Feed ───────────────────────────────────── */
+function addFeedItem(d){
+  const list = document.getElementById('feed-list');
+  if(list.querySelector('[data-empty]')) list.innerHTML='';
+  const el = document.createElement('div');
+  el.className='feed-item';
+  el.innerHTML=`
+    <span class="feed-icon">${d.icon}</span>
+    <div class="feed-info">
+      <div class="feed-name">${d.label}</div>
+      <div class="feed-time">${d.time}</div>
+    </div>
+    <span class="feed-conf" style="background:${d.color}22;color:${d.color}">
+      ${Math.round(d.confidence*100)}%
+    </span>`;
+  list.prepend(el);
+  while(list.children.length > 20) list.removeChild(list.lastChild);
+}
+
+function renderFeed(items){
+  const list = document.getElementById('feed-list');
+  list.innerHTML = items.map(d=>`
+    <div class="feed-item">
+      <span class="feed-icon">${d.icon}</span>
+      <div class="feed-info">
+        <div class="feed-name">${d.label}</div>
+        <div class="feed-time">${d.time}</div>
+      </div>
+      <span class="feed-conf" style="background:${d.color}22;color:${d.color}">
+        ${Math.round(d.confidence*100)}%
+      </span>
+    </div>`).join('');
+}
+
+/* ─── Bin Reset ──────────────────────────────── */
+function resetBin(){
+  socket.emit('reset_bin');
+  toast('🗑️ Bin marked as emptied');
+}
+
+/* ─── Config Save ────────────────────────────── */
+function saveConfig(){
+  const payload = {
+    esp32_ip: document.getElementById('cfg-ip').value,
+    alert_threshold_pct: +document.getElementById('cfg-alert').value,
+    auto_refresh_sec: +document.getElementById('cfg-refresh').value,
+  };
+  fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+    .then(r=>r.json()).then(()=>toast('✅ Settings saved'));
+}
+
+/* ─── Toast ──────────────────────────────────── */
+function toast(msg, dur=2800){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(()=>t.classList.remove('show'), dur);
+}
+
+/* ─── Clock ──────────────────────────────────── */
+setInterval(()=>{
+  document.getElementById('clock').textContent =
+    new Date().toLocaleTimeString();
+}, 1000);
+
+/* ─── Fetch initial hourly data ─────────────── */
+fetch('/api/hourly').then(r=>r.json()).then(updateTimeline);
+</script>
+</body>
+</html>
